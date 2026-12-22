@@ -436,7 +436,7 @@ class TestTeslaVehicleBusSafety(TestTeslaSafetyBase):
     super().setUp()
     self.safety = libsafety_py.libsafety
     self.packer_adas = CANPackerSafety("tesla_model3_vehicle")
-    self._safety_param_sp = TeslaSafetyFlagsSP.HAS_VEHICLE_BUS | TeslaSafetyFlagsSP.MADS_SCREEN_BUTTON_3_FINGER
+    self._safety_param_sp = TeslaSafetyFlagsSP.HAS_VEHICLE_BUS | TeslaSafetyFlagsSP.MADS_SCREEN_BUTTON_3_FINGER | TeslaSafetyFlagsSP.HAS_SCROLL_WHEEL
     self.safety.set_current_safety_param_sp(self._safety_param_sp)
     self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, 0)
     self.safety.init_tests()
@@ -507,6 +507,50 @@ class TestTeslaVehicleBusSafety(TestTeslaSafetyBase):
 
   def _touch_points_msg(self, touch_points):
     return self.packer_adas.make_can_msg_safety("UI_status2", CANBUS.vehicle, {"UI_activeTouchPoints": touch_points})
+
+  def _scroll(self, ticks, index=1):
+    values = {"VCLEFT_switchStatusIndex": index, "VCLEFT_swcRightScrollTicks": ticks}
+    self.assertTrue(self._rx(self.packer_adas.make_can_msg_safety("VCLEFT_switchStatus", CANBUS.vehicle, values)))
+
+  def test_scroll_enable(self):
+    for enabled in (False, True):
+      with self.subTest(mads=enabled):
+        self._safety_param_sp = TeslaSafetyFlagsSP.HAS_VEHICLE_BUS | TeslaSafetyFlagsSP.HAS_SCROLL_WHEEL
+        self._reset_safety_hooks()
+        self.safety.set_mads_params(enabled, False, False)
+        self._rx(self._user_gas_msg(0))
+        self._scroll(-1)
+        self._rx(self._user_gas_msg(10))
+        self._scroll(-1)  # pressing gas after scrolling isn't a new gesture
+        self._scroll(1)
+        self._scroll(-1, index=0)
+        self.assertFalse(self.safety.get_controls_allowed_lateral())
+        self._rx(self._user_brake_msg(True))
+        self._scroll(-1)
+        self._rx(self._user_brake_msg(False))
+        self._scroll(0)
+        self._rx(self._angle_meas_msg(0, hands_on_level=3))
+        self._scroll(-1)
+        self._rx(self._angle_meas_msg(0))
+        self._scroll(0)
+        self.assertFalse(self.safety.get_controls_allowed_lateral())
+        self._scroll(-1)
+        self.assertEqual(self.safety.get_controls_allowed_lateral(), enabled)
+        self.assertFalse(self.safety.get_controls_allowed())
+
+  def test_scroll_requires_wheel_signal(self):
+    self._set_mads_screen_button_config(TeslaSafetyFlagsSP.MADS_SCREEN_BUTTON_3_FINGER)
+    self.safety.set_mads_params(True, False, False)
+    self._rx(self._user_gas_msg(10))
+    self._scroll(-1)
+    self.assertFalse(self.safety.get_controls_allowed_lateral())
+
+  def test_scroll_preserves_screen_button(self):
+    self._rx(self._touch_points_msg(3))
+    self._scroll(0)
+    self.assertEqual(self.safety.get_mads_button_press(), 1)
+    self._rx(self._touch_points_msg(0))
+    self.assertEqual(self.safety.get_mads_button_press(), 0)
 
   def test_mads_screen_button_finger_count_match(self):
     """Configured finger count must match received touch-point count to register a MADS button press."""

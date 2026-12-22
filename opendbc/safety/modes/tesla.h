@@ -121,10 +121,17 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
     safety.steering_disengage = (hands_on_level >= 3U) || ((eac_status == 0U) && (eac_error_code == 9U));
   }
 
-  if (msg_matches(msg, 0x3DFU, 1U)) {
-    if (safety_setup.tesla_mads_screen_button_fingers != 0U) {
-      safety.mads_button_press = (msg->data[3] == safety_setup.tesla_mads_screen_button_fingers) ? MADS_BUTTON_PRESSED : MADS_BUTTON_NOT_PRESSED;
-    }
+  if (msg_matches(msg, 0x3DFU, 1U) && (safety_setup.tesla_mads_screen_button_fingers != 0U)) {
+    safety.tesla_mads_touch_pressed = msg->data[3] == safety_setup.tesla_mads_screen_button_fingers;
+    safety.mads_button_press = safety.tesla_mads_touch_pressed ? MADS_BUTTON_PRESSED : MADS_BUTTON_NOT_PRESSED;
+  }
+
+  // VCLEFT_switchStatus mux 1: bit 29 is the sign of the six-bit right wheel tick count.
+  if (msg_matches(msg, 0x3C2U, 1U) && ((msg->data[0] & 3U) == 1U)) {
+    bool down = GET_BIT(msg, 29U);
+    bool request = down && !safety.tesla_right_scroll_down && safety.gas_pressed && !safety.brake_pressed && !safety.steering_disengage;
+    safety.tesla_right_scroll_down = down;
+    safety.mads_button_press = (safety.tesla_mads_touch_pressed || request) ? MADS_BUTTON_PRESSED : MADS_BUTTON_NOT_PRESSED;
   }
 
   // Vehicle speed (DI_speed)
@@ -348,6 +355,7 @@ static safety_config tesla_init(uint16_t param) {
   const uint16_t TESLA_PARAM_SP_MADS_SCREEN_BUTTON_3_FINGER = 2;
   const uint16_t TESLA_PARAM_SP_MADS_SCREEN_BUTTON_4_FINGER = 4;
   const uint16_t TESLA_PARAM_SP_MADS_SCREEN_BUTTON_5_FINGER = 8;
+  const uint16_t TESLA_PARAM_SP_SCROLL_WHEEL = 16;
 
   bool tesla_has_vehicle_bus = GET_FLAG(safety_setup.current_safety_param_sp, TESLA_PARAM_SP_VEHICLE_BUS);
 
@@ -373,6 +381,12 @@ static safety_config tesla_init(uint16_t param) {
     TESLA_VEHICLE_BUS_ADDR_CHECK
   };
 
+  static const RxCheck tesla_scroll_wheel_rx_checks[] = {
+    TESLA_COMMON_RX_CHECKS
+    TESLA_VEHICLE_BUS_ADDR_CHECK
+    {.msg = {{0x3C2, 1, 8, 2U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // VCLEFT_switchStatus
+  };
+
   safety_config ret;
   if (safety_setup.tesla_longitudinal) {
     SET_TX_MSGS(TESLA_M3_Y_LONG_TX_MSGS, ret);
@@ -380,7 +394,9 @@ static safety_config tesla_init(uint16_t param) {
     SET_TX_MSGS(TESLA_M3_Y_TX_MSGS, ret);
   }
 
-  if (tesla_has_vehicle_bus) {
+  if (tesla_has_vehicle_bus && GET_FLAG(safety_setup.current_safety_param_sp, TESLA_PARAM_SP_SCROLL_WHEEL)) {
+    SET_RX_CHECKS(tesla_scroll_wheel_rx_checks, ret);
+  } else if (tesla_has_vehicle_bus) {
     SET_RX_CHECKS(tesla_model3_y_vehicle_bus_rx_checks, ret);
   } else {
     SET_RX_CHECKS(tesla_model3_y_rx_checks, ret);

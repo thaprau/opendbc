@@ -64,5 +64,8 @@ class CarInterface(CarInterfaceBase):
     if 0x3DF in fingerprint[1]:
       ret.flags |= TeslaFlagsSP.HAS_VEHICLE_BUS.value
       ret.safetyParam |= TeslaSafetyFlagsSP.HAS_VEHICLE_BUS
+      if fingerprint[CANBUS.vehicle].get(0x3C2) == 8:  # VCLEFT_switchStatus
+        ret.flags |= TeslaFlagsSP.HAS_SCROLL_WHEEL.value
+        ret.safetyParam |= TeslaSafetyFlagsSP.HAS_SCROLL_WHEEL
 
     return ret

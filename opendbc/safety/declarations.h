@@ -340,6 +340,8 @@ typedef struct {
   uint32_t hyundai_acc_main_on_mismatches;
 
   bool tesla_stock_aeb;
+  bool tesla_mads_touch_pressed;
+  bool tesla_right_scroll_down;
   // Only rising edges while controls are not allowed are considered for these systems:
   // TODO: Only LKAS (non-emergency) is currently supported since we've only seen it
   bool tesla_stock_lkas;

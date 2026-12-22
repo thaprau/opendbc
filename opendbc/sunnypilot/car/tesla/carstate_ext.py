@@ -24,6 +24,7 @@ class CarStateExt:
     self.CP_SP = CP_SP
 
     self.active_touch_points = 0
+    self.right_scroll_down = False
 
   def update_ext(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
     if self.CP_SP.flags & TeslaFlagsSP.HAS_VEHICLE_BUS:
@@ -40,9 +41,19 @@ class CarStateExt:
       elif self.CP_SP.flags & TeslaFlagsSP.MADS_SCREEN_BUTTON_5_FINGER:
         finger_count = 5
 
+      buttons = []
       if finger_count is not None:
-        ret.buttonEvents = [*create_button_events(self.active_touch_points, prev_active_touch_points,
-                                                  {finger_count: ButtonType.lkas})]
+        buttons.extend(create_button_events(self.active_touch_points, prev_active_touch_points, {finger_count: ButtonType.lkas}))
+
+      if self.CP_SP.flags & TeslaFlagsSP.HAS_SCROLL_WHEEL:
+        # Only mux 1 carries wheel ticks. Process fresh samples even when mux 0 arrives last.
+        switches = cp_adas.vl_all["VCLEFT_switchStatus"]
+        for index, ticks in zip(switches["VCLEFT_switchStatusIndex"], switches["VCLEFT_swcRightScrollTicks"], strict=True):
+          if index == 1:
+            buttons.extend(create_button_events(int(ticks < 0), int(self.right_scroll_down), {1: ButtonType.altButton2}))
+            self.right_scroll_down = ticks < 0
+      ret.buttonEvents = buttons
+
     cp_party = can_parsers[Bus.party]
 
     cp_ap_party = can_parsers[Bus.ap_party]
@@ -62,6 +73,7 @@ class CarStateExt:
     messages = {}
 
     if CP_SP.flags & TeslaFlagsSP.HAS_VEHICLE_BUS:
-      messages[Bus.adas] = CANParser(DBC[CP.carFingerprint][Bus.adas], [], CANBUS.vehicle)
+      checks = [("VCLEFT_switchStatus", 2)] if CP_SP.flags & TeslaFlagsSP.HAS_SCROLL_WHEEL else []
+      messages[Bus.adas] = CANParser(DBC[CP.carFingerprint][Bus.adas], checks, CANBUS.vehicle)
 
     return messages
